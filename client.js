@@ -53,6 +53,7 @@ window.__ModuleLoader__.load({
       tabGlobal: "国际版",
       tabCN: "国内版",
       panel: "待薅的羊毛",
+      backToChat: "返回对话",
       panelSub: "本机 AI 桌面客户端里当前免费的模型，自动发现，直接在 DSH 里用。",
       dockRefresh: "立即检查",
       dockChecking: "检查中…",
@@ -166,6 +167,7 @@ window.__ModuleLoader__.load({
       tabGlobal: "Global",
       tabCN: "China",
       panel: "Freebie Dock",
+      backToChat: "Back to chat",
       panelSub: "Free models from the AI desktop clients on this machine, discovered automatically and ready in DSH.",
       dockRefresh: "Check now",
       dockChecking: "Checking…",
@@ -277,6 +279,11 @@ window.__ModuleLoader__.load({
 
     const isStatus = (value) => typeof value === "object" && value !== null && !Array.isArray(value) && value.status === "ok"
 
+    /** The sidebar entry id; the matching `main` key opens this panel. */
+    const PANEL_ID = "dsh-model-dock";
+    /** 左上角入口：和其它插件设置一起排在侧栏最上面（0 之前、CICD 之前）。 */
+    const PANEL_ORDER = -60;
+
     /** Lane order in the panel: international first, then CN. */
     const DOCK_LANES = ["safe_workbuddy-global", "safe_workbuddy"];
 
@@ -308,6 +315,8 @@ window.__ModuleLoader__.load({
          主区域顶部，28px 会让标题行和悬浮条叠在一起，抬到 56px 才安全。 */
       .md-page{height:100%;overflow:auto;padding:56px 32px 44px;color:var(--dsw-alias-label-primary,#1f2329);background:var(--dsw-alias-bg-base,#fff)}
       .md-wrap{max-width:900px;margin:0 auto;display:flex;flex-direction:column;gap:20px}
+      .md-standalone{height:100%;min-height:0}
+      .md-standalone .md-page{padding-top:calc(24px + var(--dsh-frame-top-clearance, 0px))}
       .md-hero{display:flex;align-items:flex-start;gap:14px}
       .md-logo{width:44px;height:44px;flex:none;display:flex;align-items:center;justify-content:center;border-radius:13px;color:#fff;background:linear-gradient(135deg,#5b6cff,#22c3d6);box-shadow:0 6px 18px rgba(59,91,255,.22)}
       .md-h1{font-size:22px;font-weight:650;margin:0;letter-spacing:-.01em;line-height:1.25}
@@ -407,7 +416,7 @@ window.__ModuleLoader__.load({
      * currently exposes, and the two things a user actually does here — connect
      * the client, and choose which models DSH offers.
      */
-    function DockPanel() {
+    function DockPanel({ onClose } = {}) {
       const [status, setStatus] = React.useState(null);
       const [cnStatus, setCnStatus] = React.useState(null);
       const [qwenStatus, setQwenStatus] = React.useState(null);
@@ -1167,7 +1176,10 @@ window.__ModuleLoader__.load({
               h("p", { className: "md-sub" }, L.panelSub)),
             h("span", { className: "md-spacer" }),
             h("button", { type: "button", className: "md-btn", onClick: () => void copyDiagnostics() }, L.dockDiag),
-            h("button", { type: "button", className: "md-btn md-primary", disabled: busy, onClick: () => void refreshAll() }, busy ? L.dockChecking : L.dockRefresh)),
+            h("button", { type: "button", className: "md-btn md-primary", disabled: busy, onClick: () => void refreshAll() }, busy ? L.dockChecking : L.dockRefresh),
+            typeof onClose === "function"
+              ? h("button", { type: "button", className: "md-btn", onClick: onClose }, L.backToChat)
+              : null),
           h("div", { className: "md-stats" },
             h("div", { className: "md-stat" }, h("b", null, String(freeModels.length)), h("span", null, L.dockFreeCount)),
             h("div", { className: "md-stat" }, h("b", null, String(connected)), h("span", null, L.dockConnected)),
@@ -1244,22 +1256,23 @@ window.__ModuleLoader__.load({
     const PACKAGE_NAME = "dsh-model-dock";
 
     /**
-     * The dock console embedded on this bundle's Plugins detail page
-     * (`plugins.bundle.config`, the official in-page configuration seat).
-     * Since 0.8.14 this is the console's only home — the left-rail entry and
-     * its `main` panel were removed, so the page renders the same DockPanel
-     * with page-flow chrome: no full-height scroll box, no top clearance for
-     * the shell overlays, and no duplicate hero title (the page draws its own).
+     * The console as the shell's `main` panel (top-left rail entry).
+     *
+     * 0.8.14 曾把它从左侧栏撤掉、只留插件详情页里的内嵌版；现在配置页统一回到
+     * DSH 左上角，所以入口和这个整页外壳都恢复，详情页里的 plugins.bundle.config
+     * 注册同时去掉，避免两处都能改同一份配置。
      */
-    function DockBundleConfig(props) {
-      if (!props || props.view !== "page") return null;
-      return h("div", { className: "md-embedded" },
-        h("style", null, `
-          .md-embedded .md-page{height:auto;overflow:visible;padding:0;background:transparent}
-          .md-embedded .md-wrap{max-width:none;margin:0}
-          .md-embedded .md-hero .md-logo,.md-embedded .md-hero .md-h1,.md-embedded .md-hero .md-sub{display:none}
-        `),
-        h(DockPanel));
+    function DockPanelPage({ onClose }) {
+      React.useEffect(() => {
+        const onKeyDown = (event) => {
+          if (event.key !== "Escape") return;
+          event.stopPropagation();
+          onClose();
+        };
+        document.addEventListener("keydown", onKeyDown, true);
+        return () => document.removeEventListener("keydown", onKeyDown, true);
+      }, [onClose]);
+      return h("div", { className: "md-standalone" }, h(DockPanel, { onClose }));
     }
 
     /**
@@ -1415,13 +1428,37 @@ window.__ModuleLoader__.load({
     // `remote.pluginManager` is the service the plugin page itself injects; a
     // card that wants the page's own Update behaviour has to ask for the same
     // namespace rather than reaching for a global.
-    const inject = ["slots", "remote.pluginManager"]
+    const inject = ["slots", "remote.pluginManager", "layout"]
 
     function apply(ctx) {
-      // The plugin page's per-package action row. The settings card is gone:
-      // the dock panel is the single console for every lane, so nothing else
-      // registers into the host's settings page anymore. The same console is
-      // also embedded on this bundle's detail page via plugins.bundle.config.
+      // 左上角入口：图标 id 与 main 的 key 同名，shell 靠它把按钮和它打开的面
+      // 认成一对；配置页不再内嵌在插件详情页里。
+      try {
+        const layout = ctx.get("layout")
+        const closePanel = () => {
+          try { layout?.selectPanel(null); } catch { /* 主区已不在面板上 */ }
+        }
+        const disposeIcon = ctx.slots.inject("sidebar.panellist", () => ctx.slots.register({
+          name: "sidebar.panellist",
+          id: PANEL_ID,
+          order: PANEL_ORDER,
+          label: () => L.panel,
+        }, DockIcon))
+        const disposePanel = ctx.slots.inject("main", () => ctx.slots.register({
+          name: "main",
+          key: PANEL_ID,
+          label: () => L.panel,
+        }, () => h(DockPanelPage, { onClose: closePanel })))
+        ctx.effect(() => () => {
+          try { disposePanel?.(); } catch (error) { note("panel-dispose", error); }
+          try { disposeIcon?.(); } catch (error) { note("icon-dispose", error); }
+        }, "dsh-model-dock: sidebar console")
+      } catch (error) {
+        console.error("[dsh-model-dock] could not register the sidebar console:", error)
+        note("sidebar", error)
+      }
+
+      // The plugin page's per-package action row (Update button only).
       try {
         const manager = ctx.get("remote.pluginManager")
         const disposeActions = ctx.slots.inject("plugins.detail.actions", () => ctx.slots.register({
@@ -1429,13 +1466,8 @@ window.__ModuleLoader__.load({
           id: `${PACKAGE_NAME}-update`,
           order: 10,
         }, (props) => h(UpdateActions, { ...props, L, manager })))
-        const disposeBundleConfig = ctx.slots.inject("plugins.bundle.config", () => ctx.slots.register({
-          name: "plugins.bundle.config",
-          key: PACKAGE_NAME,
-        }, DockBundleConfig))
         ctx.effect(() => () => {
           disposeActions?.()
-          disposeBundleConfig?.()
         }, "dsh-model-dock: plugin page actions")
       } catch (error) {
         console.error("[dsh-model-dock] could not register the plugin page actions:", error)
